@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smartprep shared staging rehearsal</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<main style="max-width:44rem;margin:2rem auto;padding:0 1rem;font:1rem/1.5 system-ui">
+  <h1>Smartprep shared staging rehearsal</h1>
+  <p>Synthetic test accounts and sample answers only.</p>
+  <p><label>Google client ID <input id="client"></label></p>
+  <p><label>Staging Apps Script URL <input id="endpoint" type="url"></label></p>
+  <button id="init">Show Google sign-in</button>
+  <div id="signin"></div>
+  <p id="status" role="status"></p>
+  <section id="view"></section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const status = message => { byId('status').textContent = message; };
+let session;
+let busy = false;
+let generation = 0;
+byId('init').onclick = () => {
+  if (!window.google?.accounts?.id) return status('Google sign-in has not loaded yet.');
+  const endpoint = byId('endpoint').value.trim();
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint)) {
+    return status('Enter the isolated staging deployment URL ending in /exec.');
+  }
+  const current = ++generation;
+  session = undefined;
+  byId('view').replaceChildren();
+  google.accounts.id.initialize({
+    client_id: byId('client').value.trim(),
+    callback: response => {
+      if (current !== generation) return;
+      session = {credential:response.credential, endpoint};
+      void call('read');
+    }
+  });
+  byId('signin').replaceChildren();
+  google.accounts.id.renderButton(byId('signin'), {theme:'outline',size:'large'});
+};
+async function call(action, options = {}) {
+  if (!session || busy) return;
+  const current = session;
+  busy = true;
+  status('Contacting staging…');
+  try {
+    const response = await fetch(current.endpoint, {
+      method:'POST', credentials:'omit', redirect:'follow',
+      headers:{'Content-Type':'text/plain;charset=UTF-8'},
+      body:JSON.stringify({action,...options,credential:current.credential})
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const result = await response.json();
+    if (current !== session) return;
+    if (!result.ok) return status(result.code + (result.message ? ' · ' + result.message : ''));
+    render(result);
+    status(action === 'answer' ? 'Answer saved.' : 'Staging record loaded.');
+  } catch (_) {
+    if (current === session) status('Could not read the staging response. Refresh status before retrying.');
+  } finally {
+    busy = false;
+    if (current !== session && session) void call('read');
+  }
+}
+function render({role,view,questions,now}) {
+  const root = byId('view');
+  root.replaceChildren();
+  function add(tag, text, parent = root) {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    parent.append(element);
+    return element;
+  }
+  function button(label, action, options, parent = root) {
+    const element = add('button', label, parent);
+    element.onclick = () => void call(action, options);
+    return element;
+  }
+  add('h2', role);
+  button('Refresh status', 'read');
+  if (role === 'Teacher') {
+    button('Assign to Alpha and Beta', 'assign').disabled = view.assigned;
+    for (const student of ['Alpha','Beta']) {
+      const entry = view.attempts[student];
+      add('p', student + ' · ' + (entry?.receipt ? 'Submitted · ' + entry.score + '/' + questions.length :
+        entry ? 'Started' : view.assigned ? 'Assigned' : 'Unassigned'));
+    }
+    button(view.released ? 'Grades released' : 'Release grades', 'release').disabled =
+      view.released || !['Alpha','Beta'].every(student => view.attempts[student]?.receipt);
+    return;
+  }
+  if (!view.assigned) return add('p','No paper assigned yet.');
+  const attempt = view.attempts[role];
+  if (!attempt) return button('Start five-minute test','start');
+  if (attempt.receipt) {
+    add('p','Receipt: ' + attempt.receipt);
+    button('Retry submission check', 'submit');
+    add('p',view.released ? 'Score: ' + attempt.score + '/' + questions.length : 'Awaiting grade release.');
+    return;
+  }
+  add('p','Seconds remaining at last refresh: ' + Math.max(0, Math.ceil((attempt.deadline - now) / 1000)));
+  for (const {id,prompt,options} of questions) {
+    const group = add('fieldset','');
+    add('legend',prompt,group);
+    options.forEach((label,option) => {
+      const selected = attempt.answers[id] === option;
+      const control = button(label + (selected ? ' (saved)' : ''), 'answer', {id,option},group);
+      control.setAttribute('aria-pressed', String(selected));
+    });
+  }
+  button('Submit answers','submit');
+}
+</script>
+</html>
