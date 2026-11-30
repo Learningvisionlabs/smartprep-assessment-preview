@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smartprep synthetic backend check</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<h1>Smartprep synthetic backend check</h1>
+<p>Use only the two approved test accounts. Use separate browser profiles.</p>
+<p><label>Google OAuth web client ID <input id="client"></label></p>
+<p><label>Apps Script web app URL <input id="endpoint" type="url"></label></p>
+<button id="init">Show Google sign-in</button>
+<div id="signin"></div>
+<p><label>Fixture assignment <select id="assignment"><option>fixture-alpha</option><option>fixture-beta</option></select></label></p>
+<button data-action="read">Read</button>
+<button data-action="save">Save A</button>
+<button data-action="submit">Submit</button>
+<pre id="result" aria-live="polite"></pre>
+<script>
+const field = id => document.getElementById(id);
+let credential = '';
+let version = 0;
+let busy = false;
+const show = value => { field('result').textContent = value; };
+field('init').onclick = () => {
+  if (!window.google?.accounts?.id) return show('Google sign-in has not loaded.');
+  credential = '';
+  version = 0;
+  google.accounts.id.initialize({
+    client_id: field('client').value.trim(),
+    callback: response => {
+      credential = response.credential;
+      show('Signed in. Choose your assigned fixture and click Read.');
+    },
+  });
+  field('signin').replaceChildren();
+  google.accounts.id.renderButton(field('signin'), {theme:'outline', size:'large'});
+};
+field('assignment').onchange = () => { version = 0; };
+for (const button of document.querySelectorAll('[data-action]')) {
+  button.onclick = async () => {
+    if (!credential) return show('Sign in first.');
+    if (busy) return;
+    const endpoint = field('endpoint').value.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint)) {
+      return show('Enter the staging Apps Script /exec URL.');
+    }
+    const assignmentId = field('assignment').value;
+    busy = true;
+    try {
+      const response = await fetch(endpoint, {
+        method:'POST', redirect:'follow', credentials:'omit',
+        headers:{'Content-Type':'text/plain;charset=UTF-8'},
+        body:JSON.stringify({credential, action:button.dataset.action,
+          assignmentId, expectedVersion:version, answer:'A'}),
+      });
+      if (!response.ok) throw new Error('HTTP failure');
+      const result = await response.json();
+      if (result.ok && field('assignment').value === assignmentId) version = result.version;
+      show(JSON.stringify(result, null, 2));
+    } catch (_) {
+      show('Transport failed. Check browser CORS, redirects and Apps Script access. No result verified.');
+    } finally {
+      busy = false;
+    }
+  };
+}
+</script></html>
