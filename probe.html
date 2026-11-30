@@ -28,7 +28,16 @@ field('init').onclick = () => {
     client_id: field('client').value.trim(),
     callback: response => {
       credential = response.credential;
-      show('Signed in. Choose your assigned fixture and click Read.');
+      try {
+        const payload = credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        const bytes = Uint8Array.from(atob(payload), char => char.charCodeAt(0));
+        const subject = JSON.parse(new TextDecoder().decode(bytes)).sub;
+        if (typeof subject !== 'string' || !/^\d+$/.test(subject)) throw new Error('Missing subject');
+        show('Test account subject (copy privately to Script Properties):\n' + subject +
+          '\nThis is shown locally for setup. The backend still verifies the token.');
+      } catch (_) {
+        show('Signed in, but the test account subject could not be displayed.');
+      }
     },
   });
   field('signin').replaceChildren();
